@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+.aistudio/
+dev-dist/
+metadata.json
+public/assets/aistudio/
+

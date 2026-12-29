@@ -1,6 +1,0 @@
-{
-  "name": "TechAssist AI",
-  "description": "Cloud-based intelligent technical support system combining Large Language Models, Retrieval-Augmented Generation, and human technician escalation.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

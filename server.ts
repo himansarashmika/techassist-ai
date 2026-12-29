@@ -21,7 +21,6 @@ function getAi(): GoogleGenAI {
   if (!aiClient) {
     aiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY || '',
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
   }
   return aiClient;
@@ -167,10 +166,10 @@ async function embedSingleQuery(queryText: string): Promise<number[]> {
 function getGeminiErrorMessage(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('API_KEY_INVALID') || raw.includes('400')) {
-    return { status: 400, message: 'Gemini API key is invalid or missing. Check Settings > Secrets.' };
+    return { status: 400, message: 'Gemini API key is invalid or missing. Check the GEMINI_API_KEY environment variable.' };
   }
   if (raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
-    return { status: 403, message: 'Gemini API access denied. Verify your API key in Settings > Secrets.' };
+    return { status: 403, message: 'Gemini API access denied. Verify the GEMINI_API_KEY environment variable.' };
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
     return { status: 429, message: 'Gemini API quota temporarily reached. Please wait a moment and retry.' };
