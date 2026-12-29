@@ -1,0 +1,450 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'zoomclasszc@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isTechnician() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/technicians/$(request.auth.uid))
+      );
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'availability', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'organization', 'role', 'availability', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('organization' in data) || (data.organization is string && data.organization.size() <= 120))
+        && data.role in ['customer', 'technician', 'admin']
+        && data.availability in ['available', 'busy', 'offline']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTechnicianStatus(data, techId) {
+      return data.keys().hasAll(['uid', 'displayName', 'specialty', 'availability', 'activeTicketsCount', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'specialty', 'availability', 'activeTicketsCount', 'updatedAt'])
+        && isValidId(data.uid) && data.uid == techId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.specialty is string && data.specialty.size() >= 1 && data.specialty.size() <= 120
+        && data.availability in ['available', 'busy', 'offline']
+        && data.activeTicketsCount is number && data.activeTicketsCount >= 0 && data.activeTicketsCount <= 1000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDevice(data, deviceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'category', 'osVersion', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'category', 'osVersion', 'modelNumber', 'serialLast4', 'notes', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == deviceId
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.category in ['Windows', 'macOS', 'Android', 'iOS', 'Hardware', 'Network']
+        && data.osVersion is string && data.osVersion.size() >= 1 && data.osVersion.size() <= 80
+        && (!('modelNumber' in data) || (data.modelNumber is string && data.modelNumber.size() <= 100))
+        && (!('serialLast4' in data) || (data.serialLast4 is string && data.serialLast4.size() <= 12))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, convId) {
+      return data.keys().hasAll(['id', 'customerId', 'customerName', 'title', 'status', 'unresolvedFlag', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'customerId', 'customerName', 'deviceId', 'deviceLabel', 'title', 'status', 'unresolvedFlag', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == convId
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128))
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 160))
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.status in ['active', 'resolved', 'escalated']
+        && data.unresolvedFlag is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversationMessage(data, msgId, convId) {
+      return data.keys().hasAll(['id', 'conversationId', 'senderRole', 'senderId', 'senderName', 'text', 'feedback', 'createdAt'])
+        && data.keys().hasOnly(['id', 'conversationId', 'senderRole', 'senderId', 'senderName', 'text', 'attachmentName', 'attachmentDataUrl', 'retrievedSourceIds', 'feedback', 'createdAt'])
+        && isValidId(data.id) && data.id == msgId
+        && isValidId(data.conversationId) && data.conversationId == convId
+        && data.senderRole in ['customer', 'ai', 'technician']
+        && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 12000
+        && (!('attachmentName' in data) || (data.attachmentName is string && data.attachmentName.size() <= 160))
+        && (!('attachmentDataUrl' in data) || (data.attachmentDataUrl is string && data.attachmentDataUrl.size() <= 350000))
+        && (!('retrievedSourceIds' in data) || (data.retrievedSourceIds is list && data.retrievedSourceIds.size() <= 10 && (data.retrievedSourceIds.size() == 0 || data.retrievedSourceIds[0] is string)))
+        && data.feedback in ['none', 'helpful', 'unhelpful']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidTicket(data, ticketId) {
+      return data.keys().hasAll(['id', 'ticketNumber', 'customerId', 'customerName', 'subject', 'description', 'category', 'priority', 'status', 'approvedForKb', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ticketNumber', 'customerId', 'customerName', 'deviceId', 'deviceLabel', 'conversationId', 'subject', 'description', 'category', 'priority', 'status', 'assignedTechId', 'assignedTechName', 'aiSummary', 'resolutionNotes', 'approvedForKb', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == ticketId
+        && data.ticketNumber is string && data.ticketNumber.size() >= 1 && data.ticketNumber.size() <= 32
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('deviceId' in data) || (data.deviceId is string && data.deviceId.size() <= 128))
+        && (!('deviceLabel' in data) || (data.deviceLabel is string && data.deviceLabel.size() <= 160))
+        && (!('conversationId' in data) || (data.conversationId is string && data.conversationId.size() <= 128))
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 200
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 4000
+        && data.category in ['Windows', 'macOS', 'Android & iOS', 'Hardware', 'Software', 'Network', 'Cybersecurity']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.status in ['open', 'in_progress', 'waiting_customer', 'resolved']
+        && (!('assignedTechId' in data) || (data.assignedTechId is string && data.assignedTechId.size() <= 128))
+        && (!('assignedTechName' in data) || (data.assignedTechName is string && data.assignedTechName.size() <= 120))
+        && (!('aiSummary' in data) || (data.aiSummary is string && data.aiSummary.size() <= 3000))
+        && (!('resolutionNotes' in data) || (data.resolutionNotes is string && data.resolutionNotes.size() <= 3000))
+        && data.approvedForKb is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTicketUpdate(data, updateId, ticketId) {
+      return data.keys().hasAll(['id', 'ticketId', 'authorId', 'authorName', 'authorRole', 'message', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ticketId', 'authorId', 'authorName', 'authorRole', 'message', 'statusChange', 'createdAt'])
+        && isValidId(data.id) && data.id == updateId
+        && isValidId(data.ticketId) && data.ticketId == ticketId
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole in ['customer', 'technician']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 4000
+        && (!('statusChange' in data) || (data.statusChange is string && data.statusChange.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidKnowledgeArticle(data, articleId) {
+      return data.keys().hasAll(['id', 'title', 'category', 'summary', 'content', 'sourceType', 'status', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'category', 'summary', 'content', 'sourceType', 'status', 'authorId', 'approvedBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.id) && data.id == articleId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.category in ['Windows', 'macOS', 'Android & iOS', 'Hardware', 'Software', 'Network', 'Cybersecurity']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 20000
+        && data.sourceType in ['seed', 'uploaded_doc', 'technician_approved']
+        && data.status in ['pending_review', 'approved']
+        && isValidId(data.authorId)
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data, notifId) {
+      return data.keys().hasAll(['id', 'recipientRole', 'recipientUid', 'ticketId', 'title', 'body', 'read', 'createdAt'])
+        && data.keys().hasOnly(['id', 'recipientRole', 'recipientUid', 'ticketId', 'title', 'body', 'read', 'createdAt'])
+        && isValidId(data.id) && data.id == notifId
+        && data.recipientRole in ['technician', 'customer']
+        && isValidId(data.recipientUid)
+        && isValidId(data.ticketId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 400
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && incoming().role == 'customer'
+            && incoming().availability == 'offline'
+          )
+        );
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /technicians/{techId} {
+      allow get: if isValidId(techId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(techId)
+        && isAdmin()
+        && isValidTechnicianStatus(incoming(), techId)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(techId)
+        && isVerified()
+        && isValidTechnicianStatus(incoming(), techId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            request.auth.uid == techId
+            && isTechnician()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availability', 'activeTicketsCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(techId) && isAdmin();
+    }
+
+    match /devices/{deviceId} {
+      allow get: if isValidId(deviceId) && isSignedIn() && (existing().ownerId == request.auth.uid || isTechnician());
+      allow list: if isSignedIn() && (isTechnician() || resource.data.ownerId == request.auth.uid);
+      allow create: if isValidId(deviceId)
+        && isVerified()
+        && isValidDevice(incoming(), deviceId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(deviceId)
+        && isVerified()
+        && isValidDevice(incoming(), deviceId)
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().ownerId == request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'osVersion', 'modelNumber', 'serialLast4', 'notes', 'updatedAt']);
+      allow delete: if isValidId(deviceId) && isVerified() && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /conversations/{conversationId} {
+      allow get: if isValidId(conversationId) && isSignedIn() && (existing().customerId == request.auth.uid || isTechnician());
+      allow list: if isSignedIn() && (isTechnician() || resource.data.customerId == request.auth.uid);
+      allow create: if isValidId(conversationId)
+        && isVerified()
+        && isValidConversation(incoming(), conversationId)
+        && incoming().customerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(conversationId)
+        && isVerified()
+        && isValidConversation(incoming(), conversationId)
+        && incoming().id == existing().id
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().customerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'unresolvedFlag', 'updatedAt'])
+          ) ||
+          (
+            isTechnician()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'unresolvedFlag', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(conversationId) && isVerified() && (existing().customerId == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow get: if isValidId(conversationId) && isValidId(messageId) && isSignedIn() && (
+          isTechnician() ||
+          get(/databases/$(database)/documents/conversations/$(conversationId)).data.customerId == request.auth.uid
+        );
+        allow list: if isValidId(conversationId) && isSignedIn() && (
+          isTechnician() ||
+          get(/databases/$(database)/documents/conversations/$(conversationId)).data.customerId == request.auth.uid
+        );
+        allow create: if isValidId(conversationId) && isValidId(messageId)
+          && isVerified()
+          && isValidConversationMessage(incoming(), messageId, conversationId)
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && incoming().createdAt == request.time
+          && (
+            (
+              get(/databases/$(database)/documents/conversations/$(conversationId)).data.customerId == request.auth.uid
+              && incoming().senderRole in ['customer', 'ai']
+            ) ||
+            (
+              isTechnician()
+              && incoming().senderRole == 'technician'
+              && incoming().senderId == request.auth.uid
+            )
+          );
+        allow update: if isValidId(conversationId) && isValidId(messageId)
+          && isVerified()
+          && isValidConversationMessage(incoming(), messageId, conversationId)
+          && incoming().id == existing().id
+          && incoming().conversationId == existing().conversationId
+          && incoming().createdAt == existing().createdAt
+          && get(/databases/$(database)/documents/conversations/$(conversationId)).data.customerId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['feedback']);
+        allow delete: if isValidId(conversationId) && isValidId(messageId) && isAdmin();
+      }
+    }
+
+    match /tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().customerId == request.auth.uid || isTechnician());
+      allow list: if isSignedIn() && (isTechnician() || resource.data.customerId == request.auth.uid);
+      allow create: if isValidId(ticketId)
+        && isVerified()
+        && isValidTicket(incoming(), ticketId)
+        && incoming().customerId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().approvedForKb == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(ticketId)
+        && isVerified()
+        && isValidTicket(incoming(), ticketId)
+        && incoming().id == existing().id
+        && incoming().ticketNumber == existing().ticketNumber
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'resolved'
+            && isTechnician()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'assignedTechId', 'assignedTechName', 'resolutionNotes', 'approvedForKb', 'updatedAt'])
+          ) ||
+          (
+            existing().status == 'resolved'
+            && isTechnician()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['approvedForKb', 'updatedAt'])
+          ) ||
+          (
+            existing().status != 'resolved'
+            && existing().customerId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'priority', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+
+      match /updates/{updateId} {
+        allow get: if isValidId(ticketId) && isValidId(updateId) && isSignedIn() && (
+          isTechnician() ||
+          get(/databases/$(database)/documents/tickets/$(ticketId)).data.customerId == request.auth.uid
+        );
+        allow list: if isValidId(ticketId) && isSignedIn() && (
+          isTechnician() ||
+          get(/databases/$(database)/documents/tickets/$(ticketId)).data.customerId == request.auth.uid
+        );
+        allow create: if isValidId(ticketId) && isValidId(updateId)
+          && isVerified()
+          && isValidTicketUpdate(incoming(), updateId, ticketId)
+          && exists(/databases/$(database)/documents/tickets/$(ticketId))
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (
+              incoming().authorRole == 'customer'
+              && get(/databases/$(database)/documents/tickets/$(ticketId)).data.customerId == request.auth.uid
+            ) ||
+            (
+              incoming().authorRole == 'technician'
+              && isTechnician()
+            )
+          );
+        allow update, delete: if isValidId(ticketId) && isValidId(updateId) && isAdmin();
+      }
+    }
+
+    match /knowledge_articles/{articleId} {
+      allow get: if isValidId(articleId) && isSignedIn() && (isTechnician() || existing().status == 'approved');
+      allow list: if isSignedIn() && (isTechnician() || resource.data.status == 'approved');
+      allow create: if isValidId(articleId)
+        && isVerified()
+        && isTechnician()
+        && isValidKnowledgeArticle(incoming(), articleId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(articleId)
+        && isVerified()
+        && isTechnician()
+        && isValidKnowledgeArticle(incoming(), articleId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'summary', 'content', 'status', 'approvedBy', 'updatedAt']);
+      allow delete: if isValidId(articleId) && isAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientUid == request.auth.uid ||
+        (isTechnician() && existing().recipientRole == 'technician')
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientUid == request.auth.uid ||
+        (isTechnician() && resource.data.recipientRole == 'technician')
+      );
+      allow create: if isValidId(notificationId)
+        && isVerified()
+        && isValidNotification(incoming(), notificationId)
+        && incoming().read == false
+        && incoming().createdAt == request.time
+        && (
+          isTechnician() ||
+          (incoming().recipientRole == 'technician')
+        );
+      allow update: if isValidId(notificationId)
+        && isVerified()
+        && isValidNotification(incoming(), notificationId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && (
+          existing().recipientUid == request.auth.uid ||
+          (isTechnician() && existing().recipientRole == 'technician')
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+  }
+}
